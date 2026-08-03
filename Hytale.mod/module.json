@@ -1,0 +1,126 @@
+{
+  "id": "hytale",
+  "name": "Hytale Dedicated Server",
+  "version": "1.1.0",
+  "author": "Shenniko",
+  "description": "WindowsGSH module for Hytale Dedicated Server.",
+  "url": "https://github.com/WindowsGSH/WindowsGSH.Hytale",
+  "repository": "https://github.com/WindowsGSH/WindowsGSH.Hytale",
+  "sourceUrl": "https://github.com/WindowsGSH/WindowsGSH.Hytale",
+  "color": "#775A42",
+  "moduleApiVersion": "1.0",
+  "minimumWindowsGshVersion": "0.1.0",
+  "type": "csharp",
+  "entry": "WindowsGSH.Modules.Hytale.HytaleModule",
+  "entryPoints": {
+    "start": "HytaleServer.jar",
+    "processName": "java"
+  },
+  "runtime": {
+    "allowsEmbeddedConsole": true,
+    "portIncrements": 1,
+    "queryProtocol": "process",
+    "defaultArguments": ""
+  },
+  "capabilities": {
+    "directConnection": true
+  },
+  "configFields": [
+    {
+      "key": "network.port",
+      "label": "Game Port",
+      "type": "Port",
+      "defaultValue": 5520,
+      "required": true,
+      "minimum": 1,
+      "maximum": 65535,
+      "group": "Network"
+    },
+    {
+      "key": "java.path",
+      "label": "Java 25 Executable",
+      "type": "Path",
+      "defaultValue": "java.exe",
+      "required": true,
+      "group": "Java"
+    },
+    {
+      "key": "java.maxMemory",
+      "label": "Maximum Memory",
+      "type": "Text",
+      "defaultValue": "4G",
+      "required": true,
+      "group": "Java"
+    },
+    {
+      "key": "server.name",
+      "label": "Server Name",
+      "type": "Text",
+      "defaultValue": "Hytale Server",
+      "required": true,
+      "group": "Server"
+    },
+    {
+      "key": "server.motd",
+      "label": "Message of the Day",
+      "type": "Text",
+      "defaultValue": "",
+      "group": "Server"
+    },
+    {
+      "key": "server.password",
+      "label": "Server Password",
+      "type": "Password",
+      "defaultValue": "",
+      "group": "Security"
+    },
+    {
+      "key": "server.maxPlayers",
+      "label": "Maximum Players",
+      "type": "Number",
+      "defaultValue": 100,
+      "minimum": 1,
+      "maximum": 999,
+      "group": "Server"
+    },
+    {
+      "key": "server.maxViewRadius",
+      "label": "Maximum View Radius",
+      "type": "Number",
+      "defaultValue": 16,
+      "minimum": 4,
+      "maximum": 32,
+      "group": "Performance"
+    },
+    {
+      "key": "server.gameMode",
+      "label": "Default Game Mode",
+      "type": "Select",
+      "defaultValue": "Adventure",
+      "options": [
+        "Adventure",
+        "Creative"
+      ],
+      "group": "Gameplay"
+    }
+  ],
+  "ports": [
+    {
+      "id": "game",
+      "name": "Game Port",
+      "protocol": "udp",
+      "configField": "network.port",
+      "required": true
+    }
+  ],
+  "backupTargets": [
+    {
+      "key": "data",
+      "label": "Server data",
+      "path": "universe",
+      "type": "directory",
+      "required": false
+    }
+  ],
+  "addons": []
+}
