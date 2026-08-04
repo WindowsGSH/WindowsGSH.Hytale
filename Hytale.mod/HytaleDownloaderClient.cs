@@ -97,12 +97,25 @@ internal sealed class HytaleDownloaderClient
         var info = new ProcessStartInfo { FileName = downloader, WorkingDirectory = workingDir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = new Process { StartInfo = info, EnableRaisingEvents = true };
-        void Output(string? line) { if (string.IsNullOrWhiteSpace(line)) return; capture?.Invoke(line); if (log) ModuleLog.Add($"Hytale Downloader: {line}", serverId); }
-        process.OutputDataReceived += (_, e) => Output(e.Data); process.ErrorDataReceived += (_, e) => Output(e.Data);
         if (!process.Start()) throw new InvalidOperationException("The official Hytale Downloader could not be started.");
-        process.BeginOutputReadLine(); process.BeginErrorReadLine();
-        try { await process.WaitForExitAsync(token); process.WaitForExit(); return process.ExitCode; }
+        var standardOutput = PumpOutputAsync(process.StandardOutput, serverId, capture, log, token);
+        var standardError = PumpOutputAsync(process.StandardError, serverId, capture, log, token);
+        try { await process.WaitForExitAsync(token); await Task.WhenAll(standardOutput, standardError); return process.ExitCode; }
         catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); } catch { } throw; }
+    }
+
+    private static async Task PumpOutputAsync(StreamReader reader, string serverId, Action<string>? capture, bool log, CancellationToken token)
+    {
+        var buffer = new char[256];
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer, token);
+            if (read == 0) return;
+            var chunk = new string(buffer, 0, read).TrimEnd('\r', '\n');
+            if (string.IsNullOrWhiteSpace(chunk)) continue;
+            capture?.Invoke(chunk);
+            if (log) ModuleLog.Add($"Hytale Downloader: {chunk}", serverId);
+        }
     }
 
     private static bool IsTrusted(string path)
