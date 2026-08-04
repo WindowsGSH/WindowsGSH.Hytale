@@ -6,7 +6,7 @@ The Hytale module executes C# with the current user's Windows permissions and st
 
 ## Download modules safely
 
-Use the official [WindowsGSH.Hytale repository](https://github.com/WindowsGSH/WindowsGSH.Hytale) or an independently verified source, and review its manifest and executable code before installing. Obtain `HytaleServer.jar`, `HytaleServer.aot`, and `Assets.zip` only from the official Hytale Downloader or launcher; do not use files from an untrusted third party.
+Use the official [WindowsGSH.Hytale repository](https://github.com/WindowsGSH/WindowsGSH.Hytale) or an independently verified source, and review its manifest and executable code before installing. The updater downloads from `https://downloader.hytale.com/hytale-downloader.zip`, verifies Windows Authenticode trust and the Hypixel Studios publisher identity, and then lets the official downloader validate the game archive. Do not replace the downloader or game files with copies from an untrusted third party.
 
 ## Protect credentials and server data
 

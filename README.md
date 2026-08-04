@@ -10,15 +10,15 @@ This module launches, monitors, and backs up Hytale dedicated servers running un
 
 ## Status
 
-**NEEDS LIVE TEST.** Executable resolution and launch arguments pass static host validation. End-to-end behavior requires a current live server and a real Hytale distribution.
+**NEEDS LIVE TEST.** Official-downloader integration and launch arguments pass static host validation. End-to-end OAuth, download, and server behavior require a Hytale account with server access.
 
 ## Installation
 
-WindowsGSH does not download Hytale. Use the official OAuth2 Hytale Downloader, or copy `HytaleServer.jar`, `HytaleServer.aot`, and `Assets.zip` from the official launcher into the server folder yourself. A Java 25 runtime is required and its executable path is configurable.
+WindowsGSH downloads Hytale through the official OAuth2 Hytale Downloader from `downloader.hytale.com`. On first install, follow the device-login URL and authorization code shown in the WindowsGSH log. Downloader credentials are retained under the current Windows user's local application data so later update checks do not normally require another login. A Java 25 runtime is required and its executable path is configurable.
 
 ## Configuration
 
-WindowsGSH launches `java -Xmx<Maximum Memory> [-XX:AOTCache=HytaleServer.aot if present] -jar HytaleServer.jar --assets Assets.zip --bind 0.0.0.0:<Game Port>`. The Java executable path and maximum heap size are configurable; there is no separate server settings file managed by this module.
+WindowsGSH launches `java -Xmx<Maximum Memory> [-XX:AOTCache=Server/HytaleServer.aot if present] -jar Server/HytaleServer.jar --assets Assets.zip --bind 0.0.0.0:<Game Port>`. The legacy root-JAR layout remains supported for imported servers.
 
 ## Networking
 
@@ -32,20 +32,21 @@ WindowsGSH reports supervised process state. RCON and remote administration are 
 
 ## Files and backups
 
-- Entry point: `HytaleServer.jar`, launched through the configured Java executable
-- Optional AOT cache: `HytaleServer.aot` (used automatically if present)
+- Entry point: `Server/HytaleServer.jar`, launched through the configured Java executable
+- Optional AOT cache: `Server/HytaleServer.aot` (used automatically if present)
 - Assets: `Assets.zip`
 - Backup target: `universe` directory
 
 ## Known limitations
 
-- Installation is entirely manual and vendor-managed; WindowsGSH cannot verify the jar, AOT cache, or assets came from an authentic source.
+- The official downloader requires interactive device authentication on first use.
+- The module verifies the downloader's Authenticode trust and Hypixel Studios publisher identity; the official downloader performs its own SHA-256 validation of game downloads.
 - Requires a Java 25 runtime that is not installed or verified by WindowsGSH.
 - RCON is not implemented.
 
 ## Beta verification checklist
 
-- [ ] Install the official server files and a Java 25 runtime, then verify `HytaleServer.jar` resolves.
+- [ ] Complete first-time device authentication, install through WindowsGSH, and verify `Server/HytaleServer.jar` resolves.
 - [ ] Confirm memory and Java path settings apply, including with the optional AOT cache present.
 - [ ] Start, attach, restart WindowsGSH, stop, and confirm the `universe` directory is preserved.
 - [ ] Verify direct connection and player join on the configured port.
