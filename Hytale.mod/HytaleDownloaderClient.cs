@@ -1,0 +1,199 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Security.Cryptography.X509Certificates;
+using System.Runtime.InteropServices;
+using WindowsGSH.Core.Modules;
+using WindowsGSH.Core.Servers;
+
+namespace WindowsGSH.Modules.Hytale;
+
+internal sealed class HytaleDownloaderClient
+{
+    private const string Url = "https://downloader.hytale.com/hytale-downloader.zip";
+    private const string ExeName = "hytale-downloader-windows-amd64.exe";
+    private const long ToolArchiveLimit = 100L * 1024 * 1024;
+    private const long GameArchiveLimit = 50L * 1024 * 1024 * 1024;
+    private static readonly HttpClient Http = CreateHttpClient();
+
+    public async Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, CancellationToken token)
+    {
+        Directory.CreateDirectory(instance.InstallPath);
+        var toolDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsGSH", "HytaleDownloader");
+        Directory.CreateDirectory(toolDir);
+        var downloader = Path.Combine(toolDir, ExeName);
+        await EnsureDownloaderAsync(downloader, toolDir, instance.Id, token);
+        var versionFile = Path.Combine(instance.ServerFolder, "hytale-version.txt");
+        var availableVersion = await ReadVersionAsync(downloader, toolDir, instance.Id, token);
+        var installedVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : null;
+        if (!string.IsNullOrWhiteSpace(availableVersion) &&
+            string.Equals(availableVersion, installedVersion, StringComparison.Ordinal) &&
+            File.Exists(Path.Combine(instance.InstallPath, "Server", "HytaleServer.jar")) &&
+            File.Exists(Path.Combine(instance.InstallPath, "Assets.zip")))
+        {
+            ModuleLog.Add($"Hytale server is already current ({availableVersion}).", instance.Id);
+            return new ModuleUpdateResult(false, $"Hytale server is already current ({availableVersion}).", availableVersion);
+        }
+
+        var archive = Path.Combine(instance.ServerFolder, $"hytale-{Guid.NewGuid():N}.zip");
+        var staging = Path.Combine(instance.ServerFolder, $"hytale-{Guid.NewGuid():N}");
+        try
+        {
+            ModuleLog.Add("Starting the official Hytale Downloader. Complete the device login shown below if requested.", instance.Id);
+            var exitCode = await RunAsync(downloader, toolDir, ["-skip-update-check", "-download-path", archive], instance.Id, token);
+            if (exitCode != 0) throw new InvalidOperationException($"The official Hytale Downloader exited with code {exitCode}.");
+            ValidateGameArchive(archive);
+            Directory.CreateDirectory(staging);
+            ExtractSafely(archive, staging, 250_000, GameArchiveLimit);
+            if (!File.Exists(Path.Combine(staging, "Server", "HytaleServer.jar")) || !File.Exists(Path.Combine(staging, "Assets.zip")))
+                throw new InvalidDataException("The extracted download did not contain the required Hytale server files.");
+            CopyFiles(staging, instance.InstallPath, token);
+            var version = availableVersion ?? await ReadVersionAsync(downloader, toolDir, instance.Id, token);
+            if (!string.IsNullOrWhiteSpace(version)) File.WriteAllText(versionFile, version);
+            return new ModuleUpdateResult(true, version == null ? "Hytale server files were installed through the official downloader." : $"Hytale server {version} was installed through the official downloader.", version, "game.zip");
+        }
+        finally { TryDeleteFile(archive); TryDeleteDirectory(staging); }
+    }
+
+    private static async Task EnsureDownloaderAsync(string downloader, string toolDir, string serverId, CancellationToken token)
+    {
+        if (File.Exists(downloader) && IsTrusted(downloader)) return;
+        var zip = Path.Combine(toolDir, $"tool-{Guid.NewGuid():N}.zip");
+        var staging = Path.Combine(toolDir, $"tool-{Guid.NewGuid():N}");
+        try
+        {
+            ModuleLog.Add("Downloading the official Hytale Downloader from downloader.hytale.com...", serverId);
+            using var response = await Http.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, token);
+            response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength is > ToolArchiveLimit) throw new InvalidDataException("The downloader archive exceeded the allowed size.");
+            await using (var input = await response.Content.ReadAsStreamAsync(token))
+            await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await CopyLimitedAsync(input, output, ToolArchiveLimit, token);
+            Directory.CreateDirectory(staging);
+            ExtractSafely(zip, staging, 20, ToolArchiveLimit);
+            var candidate = Path.Combine(staging, ExeName);
+            if (!File.Exists(candidate) || !IsTrusted(candidate)) throw new InvalidDataException("The downloader did not have a valid Hypixel Studios Authenticode certificate.");
+            File.Move(candidate, downloader, true);
+            ModuleLog.Add("Verified the official Hytale Downloader publisher certificate.", serverId);
+        }
+        finally { TryDeleteFile(zip); TryDeleteDirectory(staging); }
+    }
+
+    private static async Task<string?> ReadVersionAsync(string downloader, string toolDir, string serverId, CancellationToken token)
+    {
+        var lines = new List<string>();
+        var code = await RunAsync(downloader, toolDir, ["-skip-update-check", "-print-version"], serverId, token, lines.Add, false);
+        return code == 0 ? lines.Select(x => x.Trim()).LastOrDefault(x => x.Length > 0) : null;
+    }
+
+    private static async Task<int> RunAsync(string downloader, string workingDir, IReadOnlyList<string> arguments, string serverId, CancellationToken token, Action<string>? capture = null, bool log = true)
+    {
+        var info = new ProcessStartInfo { FileName = downloader, WorkingDirectory = workingDir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        using var process = new Process { StartInfo = info, EnableRaisingEvents = true };
+        void Output(string? line) { if (string.IsNullOrWhiteSpace(line)) return; capture?.Invoke(line); if (log) ModuleLog.Add($"Hytale Downloader: {line}", serverId); }
+        process.OutputDataReceived += (_, e) => Output(e.Data); process.ErrorDataReceived += (_, e) => Output(e.Data);
+        if (!process.Start()) throw new InvalidOperationException("The official Hytale Downloader could not be started.");
+        process.BeginOutputReadLine(); process.BeginErrorReadLine();
+        try { await process.WaitForExitAsync(token); process.WaitForExit(); return process.ExitCode; }
+        catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); } catch { } throw; }
+    }
+
+    private static bool IsTrusted(string path)
+    {
+        try { using var trust = new WinTrustData(path); if (WinVerifyTrust(IntPtr.Zero, WinTrustAction, trust) != 0) return false; using var signed = X509Certificate.CreateFromSignedFile(path); using var cert = X509CertificateLoader.LoadCertificate(signed.GetRawCertData()); return cert.Subject.Contains("O=Hypixel Studios Canada Inc", StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
+    }
+
+    private static void ValidateGameArchive(string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException("The downloader did not create the requested game archive.", path);
+        using var zip = ZipFile.OpenRead(path);
+        bool Has(string name) => zip.Entries.Any(e => string.Equals(Normalize(e.FullName), name, StringComparison.OrdinalIgnoreCase));
+        if (!Has("Server/HytaleServer.jar") || !Has("Assets.zip")) throw new InvalidDataException("The downloaded archive did not contain Server/HytaleServer.jar and Assets.zip.");
+    }
+
+    private static void ExtractSafely(string archivePath, string destination, int maxEntries, long maxBytes)
+    {
+        using var zip = ZipFile.OpenRead(archivePath); if (zip.Entries.Count > maxEntries) throw new InvalidDataException("The archive contained too many files.");
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination)); long total = 0;
+        foreach (var entry in zip.Entries)
+        {
+            total = checked(total + entry.Length); if (total > maxBytes) throw new InvalidDataException("The archive exceeded the allowed expanded size.");
+            var target = Path.GetFullPath(Path.Combine(root, Normalize(entry.FullName)));
+            if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException($"Archive entry '{entry.FullName}' escaped the destination.");
+            if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(target); continue; }
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!); entry.ExtractToFile(target, false);
+        }
+    }
+
+    private static void CopyFiles(string source, string destination, CancellationToken token)
+    {
+        var sourceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)); var destinationRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        foreach (var file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
+        {
+            token.ThrowIfCancellationRequested(); var target = Path.GetFullPath(Path.Combine(destinationRoot, Path.GetRelativePath(sourceRoot, file)));
+            if (!target.StartsWith(destinationRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A downloaded file escaped the installation folder.");
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target, true);
+        }
+    }
+
+    private static async Task CopyLimitedAsync(Stream input, Stream output, long limit, CancellationToken token)
+    {
+        var buffer = new byte[81920]; long total = 0; int read;
+        while ((read = await input.ReadAsync(buffer, token)) != 0) { total = checked(total + read); if (total > limit) throw new InvalidDataException("The download exceeded the allowed size."); await output.WriteAsync(buffer.AsMemory(0, read), token); }
+    }
+
+    private static string Normalize(string value) => value.Replace('\\', '/');
+    private static HttpClient CreateHttpClient() { var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) }; client.DefaultRequestHeaders.UserAgent.ParseAdd("WindowsGSH-Hytale-Module/1.1"); return client; }
+    private static void TryDeleteFile(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { } }
+    private static void TryDeleteDirectory(string path) { try { if (Directory.Exists(path)) Directory.Delete(path, true); } catch { } }
+
+    private static readonly Guid WinTrustAction = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+    [DllImport("wintrust.dll", ExactSpelling = true, PreserveSig = true)]
+    private static extern int WinVerifyTrust(IntPtr windowHandle, [MarshalAs(UnmanagedType.LPStruct)] Guid action, [In] WinTrustData data);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private sealed class WinTrustFileInfo : IDisposable
+    {
+        private readonly uint structureSize = (uint)Marshal.SizeOf<WinTrustFileInfo>();
+        private IntPtr filePath;
+        private readonly IntPtr fileHandle = IntPtr.Zero;
+        private readonly IntPtr knownSubject = IntPtr.Zero;
+
+        public WinTrustFileInfo(string path) => filePath = Marshal.StringToCoTaskMemUni(path);
+        public void Dispose() { if (filePath != IntPtr.Zero) { Marshal.FreeCoTaskMem(filePath); filePath = IntPtr.Zero; } }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private sealed class WinTrustData : IDisposable
+    {
+        private readonly uint structureSize = (uint)Marshal.SizeOf<WinTrustData>();
+        private readonly IntPtr policyCallbackData = IntPtr.Zero;
+        private readonly IntPtr sipClientData = IntPtr.Zero;
+        private readonly uint uiChoice = 2;
+        private readonly uint revocationChecks = 0;
+        private readonly uint unionChoice = 1;
+        private IntPtr fileInfoPointer;
+        private readonly uint stateAction = 0;
+        private readonly IntPtr stateData = IntPtr.Zero;
+        private readonly IntPtr urlReference = IntPtr.Zero;
+        private readonly uint providerFlags = 0x00000080;
+        private readonly uint uiContext = 0;
+        private readonly WinTrustFileInfo fileInfo;
+
+        public WinTrustData(string path)
+        {
+            fileInfo = new WinTrustFileInfo(path);
+            fileInfoPointer = Marshal.AllocCoTaskMem(Marshal.SizeOf<WinTrustFileInfo>());
+            Marshal.StructureToPtr(fileInfo, fileInfoPointer, false);
+        }
+
+        public void Dispose()
+        {
+            if (fileInfoPointer != IntPtr.Zero) { Marshal.DestroyStructure<WinTrustFileInfo>(fileInfoPointer); Marshal.FreeCoTaskMem(fileInfoPointer); fileInfoPointer = IntPtr.Zero; }
+            fileInfo.Dispose();
+        }
+    }
+}

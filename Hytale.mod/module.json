@@ -13,7 +13,7 @@
   "type": "csharp",
   "entry": "WindowsGSH.Modules.Hytale.HytaleModule",
   "entryPoints": {
-    "start": "HytaleServer.jar",
+    "start": "Server/HytaleServer.jar",
     "processName": "java"
   },
   "runtime": {

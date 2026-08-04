@@ -1,1 +1,91 @@
-using System.Diagnostics;using System.Globalization;using WindowsGSH.Core.Modules;using WindowsGSH.Core.Query;using WindowsGSH.Core.Servers;namespace WindowsGSH.Modules.Hytale;public sealed class HytaleModule:IGameServerModule,IManifestBackedModule,IModuleExistingServerImportCapability,IModulePortCapability{private ModuleManifest? _m;private string _d=AppContext.BaseDirectory;private ModuleManifest M=>_m??=ModuleManifest.Load(Path.Combine(_d,"module.json"));public string Id=>M.Id;public string Name=>M.Name;public string Version=>M.Version;public ModuleCapabilities Capabilities=>M.ToCapabilities(false,false);public SteamInstallDefinition? SteamInstall=>null;public ModuleRuntimeDefinition Runtime=>M.ToRuntime();public void Configure(ModuleManifest m,string d){_m=m;_d=d;}public IReadOnlyList<ConfigFieldDefinition>GetConfigFields()=>M.ToConfigFields();public IReadOnlyList<ServerPortDefinition>GetPorts()=>M.ToPorts();public IReadOnlyList<ServerAddonDefinition>GetAddonDefinitions()=>M.ToAddons();public IReadOnlyList<ServerBackupTargetDefinition>GetBackupTargets()=>M.ToBackupTargets();public string GetServerName(IReadOnlyDictionary<string,object?>s)=>s.TryGetValue("server.name",out var n)&&n is not null?n.ToString()!:"Hytale Dedicated Server";public ServerDisplayInfo GetDisplayInfo(ServerInstance i)=>new("0.0.0.0",Get(i,"network.port","5520"),"");public Task<IReadOnlyDictionary<string,object?>>ReadConfigFileSettingsAsync(ServerInstance i,CancellationToken c)=>HytaleSettings.ReadAsync(i.InstallPath,c);public Task WriteConfigFileSettingsAsync(ServerInstance i,CancellationToken c)=>HytaleSettings.WriteAsync(i,c);public Task<InstallPlan>CreateInstallPlanAsync(ServerInstance i,CancellationToken c)=>Task.FromResult(new InstallPlan("manual","",i.InstallPath,["Use the official OAuth2 Hytale Downloader or copy Server/HytaleServer.jar, HytaleServer.aot and Assets.zip from the official launcher. Java 25 is required."]));public Task<ProcessStartInfo>CreateStartInfoAsync(ServerInstance i,CancellationToken c){c.ThrowIfCancellationRequested();var p=new ProcessStartInfo{FileName=Get(i,"java.path","java.exe"),WorkingDirectory=i.InstallPath,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};p.ArgumentList.Add($"-Xmx{Memory(Get(i,"java.maxMemory","4G"))}");if(File.Exists(Path.Combine(i.InstallPath,"HytaleServer.aot")))p.ArgumentList.Add("-XX:AOTCache=HytaleServer.aot");p.ArgumentList.Add("-jar");p.ArgumentList.Add(Path.Combine(i.InstallPath,"HytaleServer.jar"));p.ArgumentList.Add("--assets");p.ArgumentList.Add(Path.Combine(i.InstallPath,"Assets.zip"));p.ArgumentList.Add("--bind");p.ArgumentList.Add($"0.0.0.0:{Num(i,"network.port",5520)}");return Task.FromResult(p);}public async Task<Process?>StartAsync(ServerInstance i,CancellationToken c){if(!IsInstallValid(i))throw new FileNotFoundException("HytaleServer.jar was not found.");var p=new Process{StartInfo=await CreateStartInfoAsync(i,c),EnableRaisingEvents=true};p.Start();return p;}public async Task StopAsync(ServerInstance i,CancellationToken c){foreach(var p in ServerProcessLocator.FindProcesses(this,i.InstallPath))using(p){if(p.HasExited)continue;p.CloseMainWindow();await Task.Delay(5000,c);if(!p.HasExited){p.Kill(true);await p.WaitForExitAsync(c);}}}public bool IsInstallValid(ServerInstance i)=>File.Exists(Path.Combine(i.InstallPath,Runtime.StartPath));public string?GetConsoleLogPath(ServerInstance i)=>i.InstallPath;public Task<QueryResult>QueryAsync(ServerInstance i,CancellationToken c)=>Task.FromResult(new QueryResult(ModuleServerStatus.Unknown,Message:"WindowsGSH uses process status for Hytale."));public Task<string>ExecuteRconCommandAsync(ServerInstance i,string x,CancellationToken c)=>throw new NotSupportedException();public Task<IReadOnlyList<Process>>StartAddonProcessesAsync(ServerInstance i,CancellationToken c)=>Task.FromResult<IReadOnlyList<Process>>([]);public ServerAddonStatus GetAddonStatus(ServerInstance i,string x)=>new(x,false,false,"Unknown addon");public Task InstallAddonAsync(ServerInstance i,string x,CancellationToken c)=>throw new NotSupportedException();public Task RemoveAddonAsync(ServerInstance i,string x,CancellationToken c)=>throw new NotSupportedException();public bool CanImport(string p){try{return File.Exists(Path.Combine(Resolve(p),Runtime.StartPath));}catch{return false;}}public Task<ModuleExistingServerImportProbe>PreviewImportAsync(string p,CancellationToken c){var s=Path.GetFullPath(p);var i=Resolve(s);if(!File.Exists(Path.Combine(i,Runtime.StartPath)))throw new InvalidDataException("HytaleServer.jar was not found.");return PreviewAsync(s,i,c);}private async Task<ModuleExistingServerImportProbe>PreviewAsync(string source,string install,CancellationToken cancellationToken){var values=await HytaleSettings.ReadAsync(install,cancellationToken);var name=values.TryGetValue("server.name",out var configured)&&configured is not null?configured.ToString()!:Path.GetFileName(source);return new ModuleExistingServerImportProbe(name,install,values,["Installation remains managed by the game vendor."]);}private string Resolve(string p){var s=Path.GetFullPath(p);if(File.Exists(Path.Combine(s,Runtime.StartPath)))return s;var f=Path.Combine(s,"serverfiles");return File.Exists(Path.Combine(f,Runtime.StartPath))?f:s;}private static int Num(ServerInstance i,string k,int f)=>int.TryParse(Get(i,k,f.ToString(CultureInfo.InvariantCulture)),out var v)&&v>=1&&v<=65535?v:f;private static string SafeFile(string v){var n=Path.GetFileName(v);if(n!=v||string.IsNullOrWhiteSpace(n))throw new InvalidDataException("Save file name is invalid.");return n;}private static string Memory(string v){v=v.Trim();if(v.Length<2||!char.IsDigit(v[0])||v.Any(c=>!char.IsDigit(c)&&c is not 'G' and not 'g' and not 'M' and not 'm'))throw new InvalidDataException("Memory value is invalid.");return v;}private static string Get(ServerInstance i,string k,string f)=>i.Settings.TryGetValue(k,out var v)&&v is not null?v.ToString()!.Trim():f;}
+using System.Diagnostics;
+using System.Globalization;
+using WindowsGSH.Core.Modules;
+using WindowsGSH.Core.Query;
+using WindowsGSH.Core.Servers;
+
+namespace WindowsGSH.Modules.Hytale;
+
+public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
+    IModuleExistingServerImportCapability, IModulePortCapability, IModuleUpdateCapability
+{
+    private ModuleManifest? _manifest;
+    private string _moduleDirectory = AppContext.BaseDirectory;
+    private ModuleManifest Manifest => _manifest ??= ModuleManifest.Load(Path.Combine(_moduleDirectory, "module.json"));
+    public string Id => Manifest.Id;
+    public string Name => Manifest.Name;
+    public string Version => Manifest.Version;
+    public ModuleCapabilities Capabilities => Manifest.ToCapabilities(false, false);
+    public SteamInstallDefinition? SteamInstall => null;
+    public ModuleRuntimeDefinition Runtime => Manifest.ToRuntime();
+    public void Configure(ModuleManifest manifest, string moduleDirectory) { _manifest = manifest; _moduleDirectory = moduleDirectory; }
+    public IReadOnlyList<ConfigFieldDefinition> GetConfigFields() => Manifest.ToConfigFields();
+    public IReadOnlyList<ServerPortDefinition> GetPorts() => Manifest.ToPorts();
+    public IReadOnlyList<ServerAddonDefinition> GetAddonDefinitions() => Manifest.ToAddons();
+    public IReadOnlyList<ServerBackupTargetDefinition> GetBackupTargets() => Manifest.ToBackupTargets();
+    public string GetServerName(IReadOnlyDictionary<string, object?> settings) => settings.TryGetValue("server.name", out var name) && name is not null ? name.ToString()! : "Hytale Dedicated Server";
+    public ServerDisplayInfo GetDisplayInfo(ServerInstance instance) => new("0.0.0.0", Get(instance, "network.port", "5520"), "");
+    public Task<IReadOnlyDictionary<string, object?>> ReadConfigFileSettingsAsync(ServerInstance instance, CancellationToken token) => HytaleSettings.ReadAsync(instance.InstallPath, token);
+    public Task WriteConfigFileSettingsAsync(ServerInstance instance, CancellationToken token) => HytaleSettings.WriteAsync(instance, token);
+    public Task<InstallPlan> CreateInstallPlanAsync(ServerInstance instance, CancellationToken token) => Task.FromResult(new InstallPlan(
+        "hytale-downloader", "Official OAuth2 Hytale Downloader", instance.InstallPath,
+        ["Complete the official device login shown in the WindowsGSH log during first-time setup."]));
+    public Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, CancellationToken token) => new HytaleDownloaderClient().UpdateAsync(instance, token);
+
+    public Task<ProcessStartInfo> CreateStartInfoAsync(ServerInstance instance, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var jar = FindJar(instance.InstallPath) ?? throw new FileNotFoundException("HytaleServer.jar was not found.");
+        var aot = Path.Combine(Path.GetDirectoryName(jar)!, "HytaleServer.aot");
+        var process = new ProcessStartInfo { FileName = Get(instance, "java.path", "java.exe"), WorkingDirectory = instance.InstallPath, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        process.ArgumentList.Add($"-Xmx{Memory(Get(instance, "java.maxMemory", "4G"))}");
+        if (File.Exists(aot)) process.ArgumentList.Add($"-XX:AOTCache={aot}");
+        process.ArgumentList.Add("-jar"); process.ArgumentList.Add(jar);
+        process.ArgumentList.Add("--assets"); process.ArgumentList.Add(Path.Combine(instance.InstallPath, "Assets.zip"));
+        process.ArgumentList.Add("--bind"); process.ArgumentList.Add($"0.0.0.0:{Number(instance, "network.port", 5520)}");
+        return Task.FromResult(process);
+    }
+
+    public async Task<Process?> StartAsync(ServerInstance instance, CancellationToken token)
+    {
+        if (!IsInstallValid(instance)) throw new FileNotFoundException("HytaleServer.jar or Assets.zip was not found.");
+        var process = new Process { StartInfo = await CreateStartInfoAsync(instance, token), EnableRaisingEvents = true };
+        process.Start();
+        return process;
+    }
+
+    public async Task StopAsync(ServerInstance instance, CancellationToken token)
+    {
+        foreach (var process in ServerProcessLocator.FindProcesses(this, instance.InstallPath)) using (process)
+        {
+            if (process.HasExited) continue;
+            process.CloseMainWindow();
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(token); }
+        }
+    }
+
+    public bool IsInstallValid(ServerInstance instance) => FindJar(instance.InstallPath) != null && File.Exists(Path.Combine(instance.InstallPath, "Assets.zip"));
+    public string? GetConsoleLogPath(ServerInstance instance) => Path.Combine(instance.InstallPath, "logs");
+    public Task<QueryResult> QueryAsync(ServerInstance instance, CancellationToken token) => Task.FromResult(new QueryResult(ModuleServerStatus.Unknown, Message: "WindowsGSH uses process status for Hytale."));
+    public Task<string> ExecuteRconCommandAsync(ServerInstance instance, string command, CancellationToken token) => throw new NotSupportedException();
+    public Task<IReadOnlyList<Process>> StartAddonProcessesAsync(ServerInstance instance, CancellationToken token) => Task.FromResult<IReadOnlyList<Process>>([]);
+    public ServerAddonStatus GetAddonStatus(ServerInstance instance, string addonId) => new(addonId, false, false, "Unknown addon");
+    public Task InstallAddonAsync(ServerInstance instance, string addonId, CancellationToken token) => throw new NotSupportedException();
+    public Task RemoveAddonAsync(ServerInstance instance, string addonId, CancellationToken token) => throw new NotSupportedException();
+    public bool CanImport(string path) { try { return FindJar(Resolve(path)) != null; } catch { return false; } }
+    public async Task<ModuleExistingServerImportProbe> PreviewImportAsync(string path, CancellationToken token)
+    {
+        var source = Path.GetFullPath(path); var install = Resolve(source);
+        if (FindJar(install) == null) throw new InvalidDataException("HytaleServer.jar was not found.");
+        var values = await HytaleSettings.ReadAsync(install, token);
+        var name = values.TryGetValue("server.name", out var configured) && configured is not null ? configured.ToString()! : Path.GetFileName(source);
+        return new ModuleExistingServerImportProbe(name, install, values, ["Installation is managed through the official Hytale Downloader."]);
+    }
+
+    private static string Resolve(string path) { var source = Path.GetFullPath(path); if (FindJar(source) != null) return source; var files = Path.Combine(source, "serverfiles"); return FindJar(files) != null ? files : source; }
+    private static string? FindJar(string path) { var official = Path.Combine(path, "Server", "HytaleServer.jar"); if (File.Exists(official)) return official; var legacy = Path.Combine(path, "HytaleServer.jar"); return File.Exists(legacy) ? legacy : null; }
+    private static int Number(ServerInstance instance, string key, int fallback) => int.TryParse(Get(instance, key, fallback.ToString(CultureInfo.InvariantCulture)), out var value) && value is >= 1 and <= 65535 ? value : fallback;
+    private static string Memory(string value) { value = value.Trim(); if (value.Length < 2 || !char.IsDigit(value[0]) || value.Any(c => !char.IsDigit(c) && c is not 'G' and not 'g' and not 'M' and not 'm')) throw new InvalidDataException("Memory value is invalid."); return value; }
+    private static string Get(ServerInstance instance, string key, string fallback) => instance.Settings.TryGetValue(key, out var value) && value is not null ? value.ToString()!.Trim() : fallback;
+}
