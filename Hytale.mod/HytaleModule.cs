@@ -34,7 +34,10 @@ public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
     public Task<InstallPlan> CreateInstallPlanAsync(ServerInstance instance, CancellationToken token) => Task.FromResult(new InstallPlan(
         "hytale-downloader", "Official OAuth2 Hytale Downloader", instance.InstallPath,
         ["Complete the official device login shown in the WindowsGSH log during first-time setup."]));
-    public Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, CancellationToken token) => new HytaleDownloaderClient().UpdateAsync(instance, token);
+    public Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, CancellationToken token) =>
+        UpdateAsync(instance, progress: null, token);
+    public Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, IProgress<string>? progress, CancellationToken token) =>
+        new HytaleDownloaderClient().UpdateAsync(instance, progress, token);
 
     public Task<ProcessStartInfo> CreateStartInfoAsync(ServerInstance instance, CancellationToken token)
     {

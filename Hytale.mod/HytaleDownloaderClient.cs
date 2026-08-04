@@ -16,20 +16,20 @@ internal sealed class HytaleDownloaderClient
     private const long GameArchiveLimit = 50L * 1024 * 1024 * 1024;
     private static readonly HttpClient Http = CreateHttpClient();
 
-    public async Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, CancellationToken token)
+    public async Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, IProgress<string>? progress, CancellationToken token)
     {
         Directory.CreateDirectory(instance.InstallPath);
         var toolDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsGSH", "HytaleDownloader");
         Directory.CreateDirectory(toolDir);
         var downloader = Path.Combine(toolDir, ExeName);
-        await EnsureDownloaderAsync(downloader, toolDir, instance.Id, token);
+        await EnsureDownloaderAsync(downloader, toolDir, instance.Id, progress, token);
         var versionFile = Path.Combine(instance.ServerFolder, "hytale-version.txt");
         // -print-version requires authentication too. On first use it enters the device-login
         // flow, so suppressing its output here would hide the OAuth URL and appear to hang.
         // Let the logged download invocation below own first-time authentication instead.
         var credentialsFile = Path.Combine(toolDir, ".hytale-downloader-credentials.json");
         var availableVersion = File.Exists(credentialsFile)
-            ? await ReadVersionAsync(downloader, toolDir, instance.Id, token)
+            ? await ReadVersionAsync(downloader, toolDir, instance.Id, progress, token)
             : null;
         var installedVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : null;
         if (!string.IsNullOrWhiteSpace(availableVersion) &&
@@ -37,7 +37,7 @@ internal sealed class HytaleDownloaderClient
             File.Exists(Path.Combine(instance.InstallPath, "Server", "HytaleServer.jar")) &&
             File.Exists(Path.Combine(instance.InstallPath, "Assets.zip")))
         {
-            ModuleLog.Add($"Hytale server is already current ({availableVersion}).", instance.Id);
+            Report($"Hytale server is already current ({availableVersion}).", instance.Id, progress);
             return new ModuleUpdateResult(false, $"Hytale server is already current ({availableVersion}).", availableVersion);
         }
 
@@ -45,8 +45,8 @@ internal sealed class HytaleDownloaderClient
         var staging = Path.Combine(instance.ServerFolder, $"hytale-{Guid.NewGuid():N}");
         try
         {
-            ModuleLog.Add("Starting the official Hytale Downloader. Complete the device login shown below if requested.", instance.Id);
-            var exitCode = await RunAsync(downloader, toolDir, ["-skip-update-check", "-download-path", archive], instance.Id, token);
+            Report("Starting the official Hytale Downloader. Complete the device login shown below if requested.", instance.Id, progress);
+            var exitCode = await RunAsync(downloader, toolDir, ["-skip-update-check", "-download-path", archive], instance.Id, progress, token);
             if (exitCode != 0) throw new InvalidOperationException($"The official Hytale Downloader exited with code {exitCode}.");
             ValidateGameArchive(archive);
             Directory.CreateDirectory(staging);
@@ -54,21 +54,21 @@ internal sealed class HytaleDownloaderClient
             if (!File.Exists(Path.Combine(staging, "Server", "HytaleServer.jar")) || !File.Exists(Path.Combine(staging, "Assets.zip")))
                 throw new InvalidDataException("The extracted download did not contain the required Hytale server files.");
             CopyFiles(staging, instance.InstallPath, token);
-            var version = availableVersion ?? await ReadVersionAsync(downloader, toolDir, instance.Id, token);
+            var version = availableVersion ?? await ReadVersionAsync(downloader, toolDir, instance.Id, progress, token);
             if (!string.IsNullOrWhiteSpace(version)) File.WriteAllText(versionFile, version);
             return new ModuleUpdateResult(true, version == null ? "Hytale server files were installed through the official downloader." : $"Hytale server {version} was installed through the official downloader.", version, "game.zip");
         }
         finally { TryDeleteFile(archive); TryDeleteDirectory(staging); }
     }
 
-    private static async Task EnsureDownloaderAsync(string downloader, string toolDir, string serverId, CancellationToken token)
+    private static async Task EnsureDownloaderAsync(string downloader, string toolDir, string serverId, IProgress<string>? progress, CancellationToken token)
     {
         if (File.Exists(downloader) && IsTrusted(downloader)) return;
         var zip = Path.Combine(toolDir, $"tool-{Guid.NewGuid():N}.zip");
         var staging = Path.Combine(toolDir, $"tool-{Guid.NewGuid():N}");
         try
         {
-            ModuleLog.Add("Downloading the official Hytale Downloader from downloader.hytale.com...", serverId);
+            Report("Downloading the official Hytale Downloader from downloader.hytale.com...", serverId, progress);
             using var response = await Http.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, token);
             response.EnsureSuccessStatusCode();
             if (response.Content.Headers.ContentLength is > ToolArchiveLimit) throw new InvalidDataException("The downloader archive exceeded the allowed size.");
@@ -80,31 +80,31 @@ internal sealed class HytaleDownloaderClient
             var candidate = Path.Combine(staging, ExeName);
             if (!File.Exists(candidate) || !IsTrusted(candidate)) throw new InvalidDataException("The downloader did not have a valid Hypixel Studios Authenticode certificate.");
             File.Move(candidate, downloader, true);
-            ModuleLog.Add("Verified the official Hytale Downloader publisher certificate.", serverId);
+            Report("Verified the official Hytale Downloader publisher certificate.", serverId, progress);
         }
         finally { TryDeleteFile(zip); TryDeleteDirectory(staging); }
     }
 
-    private static async Task<string?> ReadVersionAsync(string downloader, string toolDir, string serverId, CancellationToken token)
+    private static async Task<string?> ReadVersionAsync(string downloader, string toolDir, string serverId, IProgress<string>? progress, CancellationToken token)
     {
         var lines = new List<string>();
-        var code = await RunAsync(downloader, toolDir, ["-skip-update-check", "-print-version"], serverId, token, lines.Add, false);
+        var code = await RunAsync(downloader, toolDir, ["-skip-update-check", "-print-version"], serverId, progress, token, lines.Add, false);
         return code == 0 ? lines.Select(x => x.Trim()).LastOrDefault(x => x.Length > 0) : null;
     }
 
-    private static async Task<int> RunAsync(string downloader, string workingDir, IReadOnlyList<string> arguments, string serverId, CancellationToken token, Action<string>? capture = null, bool log = true)
+    private static async Task<int> RunAsync(string downloader, string workingDir, IReadOnlyList<string> arguments, string serverId, IProgress<string>? progress, CancellationToken token, Action<string>? capture = null, bool log = true)
     {
         var info = new ProcessStartInfo { FileName = downloader, WorkingDirectory = workingDir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         if (!process.Start()) throw new InvalidOperationException("The official Hytale Downloader could not be started.");
-        var standardOutput = PumpOutputAsync(process.StandardOutput, serverId, capture, log, token);
-        var standardError = PumpOutputAsync(process.StandardError, serverId, capture, log, token);
+        var standardOutput = PumpOutputAsync(process.StandardOutput, serverId, progress, capture, log, token);
+        var standardError = PumpOutputAsync(process.StandardError, serverId, progress, capture, log, token);
         try { await process.WaitForExitAsync(token); await Task.WhenAll(standardOutput, standardError); return process.ExitCode; }
         catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); } catch { } throw; }
     }
 
-    private static async Task PumpOutputAsync(StreamReader reader, string serverId, Action<string>? capture, bool log, CancellationToken token)
+    private static async Task PumpOutputAsync(StreamReader reader, string serverId, IProgress<string>? progress, Action<string>? capture, bool log, CancellationToken token)
     {
         var buffer = new char[256];
         while (true)
@@ -114,8 +114,14 @@ internal sealed class HytaleDownloaderClient
             var chunk = new string(buffer, 0, read).TrimEnd('\r', '\n');
             if (string.IsNullOrWhiteSpace(chunk)) continue;
             capture?.Invoke(chunk);
-            if (log) ModuleLog.Add($"Hytale Downloader: {chunk}", serverId);
+            if (log) Report($"Hytale Downloader: {chunk}", serverId, progress);
         }
+    }
+
+    private static void Report(string message, string serverId, IProgress<string>? progress)
+    {
+        ModuleLog.Add(message, serverId);
+        progress?.Report(message);
     }
 
     private static bool IsTrusted(string path)
