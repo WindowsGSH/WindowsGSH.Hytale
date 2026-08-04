@@ -101,7 +101,14 @@ internal sealed class HytaleDownloaderClient
 
     private static bool IsTrusted(string path)
     {
-        try { using var trust = new WinTrustData(path); if (WinVerifyTrust(IntPtr.Zero, WinTrustAction, trust) != 0) return false; using var signed = X509Certificate.CreateFromSignedFile(path); using var cert = X509CertificateLoader.LoadCertificate(signed.GetRawCertData()); return cert.Subject.Contains("O=Hypixel Studios Canada Inc", StringComparison.OrdinalIgnoreCase); }
+        try
+        {
+            if (!VerifyAuthenticode(path)) return false;
+#pragma warning disable SYSLIB0057 // No X509CertificateLoader API reads an Authenticode signer from a PE file.
+            using var signed = X509Certificate.CreateFromSignedFile(path);
+#pragma warning restore SYSLIB0057
+            return signed.Subject.Contains("O=Hypixel Studios Canada Inc", StringComparison.OrdinalIgnoreCase);
+        }
         catch { return false; }
     }
 
@@ -151,49 +158,67 @@ internal sealed class HytaleDownloaderClient
 
     private static readonly Guid WinTrustAction = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
 
+    private static bool VerifyAuthenticode(string path)
+    {
+        var pathPointer = IntPtr.Zero;
+        var fileInfoPointer = IntPtr.Zero;
+        var trustDataPointer = IntPtr.Zero;
+        try
+        {
+            pathPointer = Marshal.StringToCoTaskMemUni(path);
+            var fileInfo = new WinTrustFileInfo
+            {
+                StructureSize = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
+                FilePath = pathPointer
+            };
+            fileInfoPointer = Marshal.AllocCoTaskMem(Marshal.SizeOf<WinTrustFileInfo>());
+            Marshal.StructureToPtr(fileInfo, fileInfoPointer, false);
+            var trustData = new WinTrustData
+            {
+                StructureSize = (uint)Marshal.SizeOf<WinTrustData>(),
+                UiChoice = 2,
+                UnionChoice = 1,
+                FileInfo = fileInfoPointer,
+                ProviderFlags = 0x00000080
+            };
+            trustDataPointer = Marshal.AllocCoTaskMem(Marshal.SizeOf<WinTrustData>());
+            Marshal.StructureToPtr(trustData, trustDataPointer, false);
+            return WinVerifyTrust(IntPtr.Zero, WinTrustAction, trustDataPointer) == 0;
+        }
+        finally
+        {
+            if (trustDataPointer != IntPtr.Zero) Marshal.FreeCoTaskMem(trustDataPointer);
+            if (fileInfoPointer != IntPtr.Zero) Marshal.FreeCoTaskMem(fileInfoPointer);
+            if (pathPointer != IntPtr.Zero) Marshal.FreeCoTaskMem(pathPointer);
+        }
+    }
+
     [DllImport("wintrust.dll", ExactSpelling = true, PreserveSig = true)]
-    private static extern int WinVerifyTrust(IntPtr windowHandle, [MarshalAs(UnmanagedType.LPStruct)] Guid action, [In] WinTrustData data);
+    private static extern int WinVerifyTrust(IntPtr windowHandle, [MarshalAs(UnmanagedType.LPStruct)] Guid action, IntPtr trustData);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private sealed class WinTrustFileInfo : IDisposable
+    private struct WinTrustFileInfo
     {
-        private readonly uint structureSize = (uint)Marshal.SizeOf<WinTrustFileInfo>();
-        private IntPtr filePath;
-        private readonly IntPtr fileHandle = IntPtr.Zero;
-        private readonly IntPtr knownSubject = IntPtr.Zero;
-
-        public WinTrustFileInfo(string path) => filePath = Marshal.StringToCoTaskMemUni(path);
-        public void Dispose() { if (filePath != IntPtr.Zero) { Marshal.FreeCoTaskMem(filePath); filePath = IntPtr.Zero; } }
+        public uint StructureSize;
+        public IntPtr FilePath;
+        public IntPtr FileHandle;
+        public IntPtr KnownSubject;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private sealed class WinTrustData : IDisposable
+    private struct WinTrustData
     {
-        private readonly uint structureSize = (uint)Marshal.SizeOf<WinTrustData>();
-        private readonly IntPtr policyCallbackData = IntPtr.Zero;
-        private readonly IntPtr sipClientData = IntPtr.Zero;
-        private readonly uint uiChoice = 2;
-        private readonly uint revocationChecks = 0;
-        private readonly uint unionChoice = 1;
-        private IntPtr fileInfoPointer;
-        private readonly uint stateAction = 0;
-        private readonly IntPtr stateData = IntPtr.Zero;
-        private readonly IntPtr urlReference = IntPtr.Zero;
-        private readonly uint providerFlags = 0x00000080;
-        private readonly uint uiContext = 0;
-        private readonly WinTrustFileInfo fileInfo;
-
-        public WinTrustData(string path)
-        {
-            fileInfo = new WinTrustFileInfo(path);
-            fileInfoPointer = Marshal.AllocCoTaskMem(Marshal.SizeOf<WinTrustFileInfo>());
-            Marshal.StructureToPtr(fileInfo, fileInfoPointer, false);
-        }
-
-        public void Dispose()
-        {
-            if (fileInfoPointer != IntPtr.Zero) { Marshal.DestroyStructure<WinTrustFileInfo>(fileInfoPointer); Marshal.FreeCoTaskMem(fileInfoPointer); fileInfoPointer = IntPtr.Zero; }
-            fileInfo.Dispose();
-        }
+        public uint StructureSize;
+        public IntPtr PolicyCallbackData;
+        public IntPtr SipClientData;
+        public uint UiChoice;
+        public uint RevocationChecks;
+        public uint UnionChoice;
+        public IntPtr FileInfo;
+        public uint StateAction;
+        public IntPtr StateData;
+        public IntPtr UrlReference;
+        public uint ProviderFlags;
+        public uint UiContext;
     }
 }

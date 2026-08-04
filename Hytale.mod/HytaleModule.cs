@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using WindowsGSH.Core.Java;
 using WindowsGSH.Core.Modules;
 using WindowsGSH.Core.Query;
 using WindowsGSH.Core.Servers;
@@ -9,9 +10,12 @@ namespace WindowsGSH.Modules.Hytale;
 public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
     IModuleExistingServerImportCapability, IModulePortCapability, IModuleUpdateCapability
 {
+    private readonly JavaRuntimeLocator _javaRuntimeLocator;
     private ModuleManifest? _manifest;
     private string _moduleDirectory = AppContext.BaseDirectory;
     private ModuleManifest Manifest => _manifest ??= ModuleManifest.Load(Path.Combine(_moduleDirectory, "module.json"));
+    public HytaleModule() : this(new JavaRuntimeLocator()) { }
+    internal HytaleModule(JavaRuntimeLocator javaRuntimeLocator) => _javaRuntimeLocator = javaRuntimeLocator;
     public string Id => Manifest.Id;
     public string Name => Manifest.Name;
     public string Version => Manifest.Version;
@@ -37,12 +41,15 @@ public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
         token.ThrowIfCancellationRequested();
         var jar = FindJar(instance.InstallPath) ?? throw new FileNotFoundException("HytaleServer.jar was not found.");
         var aot = Path.Combine(Path.GetDirectoryName(jar)!, "HytaleServer.aot");
-        var process = new ProcessStartInfo { FileName = Get(instance, "java.path", "java.exe"), WorkingDirectory = instance.InstallPath, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        process.ArgumentList.Add($"-Xmx{Memory(Get(instance, "java.maxMemory", "4G"))}");
-        if (File.Exists(aot)) process.ArgumentList.Add($"-XX:AOTCache={aot}");
-        process.ArgumentList.Add("-jar"); process.ArgumentList.Add(jar);
-        process.ArgumentList.Add("--assets"); process.ArgumentList.Add(Path.Combine(instance.InstallPath, "Assets.zip"));
-        process.ArgumentList.Add("--bind"); process.ArgumentList.Add($"0.0.0.0:{Number(instance, "network.port", 5520)}");
+        var java = _javaRuntimeLocator.Locate(instance.AppSettings.Java.RuntimePath);
+        if (!java.Found) throw new InvalidOperationException($"Java 25+ is required. {java.ErrorMessage}");
+        if (!java.MajorVersion.HasValue || java.MajorVersion.Value < 25) throw new InvalidOperationException($"Hytale requires Java 25+, but Java {java.MajorVersion?.ToString() ?? "of unknown version"} was found.");
+        var arguments = new List<string> { JavaRuntimeManager.BuildJvmCommandLine(instance.AppSettings.Java) };
+        if (File.Exists(aot)) arguments.Add($"-XX:AOTCache={WindowsCommandLineEscaper.Quote(aot)}");
+        arguments.Add("-jar"); arguments.Add(WindowsCommandLineEscaper.Quote(jar));
+        arguments.Add("--assets"); arguments.Add(WindowsCommandLineEscaper.Quote(Path.Combine(instance.InstallPath, "Assets.zip")));
+        arguments.Add("--bind"); arguments.Add($"0.0.0.0:{Number(instance, "network.port", 5520)}");
+        var process = new ProcessStartInfo { FileName = java.ExecutablePath, WorkingDirectory = instance.InstallPath, Arguments = string.Join(" ", arguments), UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         return Task.FromResult(process);
     }
 
@@ -86,6 +93,5 @@ public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
     private static string Resolve(string path) { var source = Path.GetFullPath(path); if (FindJar(source) != null) return source; var files = Path.Combine(source, "serverfiles"); return FindJar(files) != null ? files : source; }
     private static string? FindJar(string path) { var official = Path.Combine(path, "Server", "HytaleServer.jar"); if (File.Exists(official)) return official; var legacy = Path.Combine(path, "HytaleServer.jar"); return File.Exists(legacy) ? legacy : null; }
     private static int Number(ServerInstance instance, string key, int fallback) => int.TryParse(Get(instance, key, fallback.ToString(CultureInfo.InvariantCulture)), out var value) && value is >= 1 and <= 65535 ? value : fallback;
-    private static string Memory(string value) { value = value.Trim(); if (value.Length < 2 || !char.IsDigit(value[0]) || value.Any(c => !char.IsDigit(c) && c is not 'G' and not 'g' and not 'M' and not 'm')) throw new InvalidDataException("Memory value is invalid."); return value; }
     private static string Get(ServerInstance instance, string key, string fallback) => instance.Settings.TryGetValue(key, out var value) && value is not null ? value.ToString()!.Trim() : fallback;
 }

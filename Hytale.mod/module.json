@@ -23,7 +23,9 @@
     "defaultArguments": ""
   },
   "capabilities": {
-    "directConnection": true
+    "directConnection": true,
+    "requiresJava": true,
+    "minimumJavaMajor": 25
   },
   "configFields": [
     {
@@ -35,22 +37,6 @@
       "minimum": 1,
       "maximum": 65535,
       "group": "Network"
-    },
-    {
-      "key": "java.path",
-      "label": "Java 25 Executable",
-      "type": "Path",
-      "defaultValue": "java.exe",
-      "required": true,
-      "group": "Java"
-    },
-    {
-      "key": "java.maxMemory",
-      "label": "Maximum Memory",
-      "type": "Text",
-      "defaultValue": "4G",
-      "required": true,
-      "group": "Java"
     },
     {
       "key": "server.name",
