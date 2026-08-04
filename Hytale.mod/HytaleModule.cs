@@ -33,7 +33,11 @@ public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
     public Task WriteConfigFileSettingsAsync(ServerInstance instance, CancellationToken token) => HytaleSettings.WriteAsync(instance, token);
     public Task<InstallPlan> CreateInstallPlanAsync(ServerInstance instance, CancellationToken token) => Task.FromResult(new InstallPlan(
         "hytale-downloader", "Official OAuth2 Hytale Downloader", instance.InstallPath,
-        ["Complete the official device login shown in the WindowsGSH log during first-time setup."]));
+        [
+            "The downloader device login only authorizes downloading server files.",
+            "After the first server start, run /auth login device in the server console and complete the displayed authorization.",
+            "After authentication succeeds, run /auth persistence Encrypted."
+        ]));
     public Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, CancellationToken token) =>
         UpdateAsync(instance, progress: null, token);
     public Task<ModuleUpdateResult> UpdateAsync(ServerInstance instance, IProgress<string>? progress, CancellationToken token) =>
@@ -52,6 +56,12 @@ public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
         arguments.Add("-jar"); arguments.Add(WindowsCommandLineEscaper.Quote(jar));
         arguments.Add("--assets"); arguments.Add(WindowsCommandLineEscaper.Quote(Path.Combine(instance.InstallPath, "Assets.zip")));
         arguments.Add("--bind"); arguments.Add($"0.0.0.0:{Number(instance, "network.port", 5520)}");
+        if (Boolean(instance, "backup.enabled", true))
+        {
+            arguments.Add("--backup");
+            arguments.Add("--backup-dir"); arguments.Add(WindowsCommandLineEscaper.Quote(Path.Combine(instance.InstallPath, "backups")));
+            arguments.Add("--backup-frequency"); arguments.Add(Integer(instance, "backup.frequencyMinutes", 30, 1, 10080).ToString(CultureInfo.InvariantCulture));
+        }
         var process = new ProcessStartInfo { FileName = java.ExecutablePath, WorkingDirectory = instance.InstallPath, Arguments = string.Join(" ", arguments), UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         return Task.FromResult(process);
     }
@@ -96,5 +106,7 @@ public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
     private static string Resolve(string path) { var source = Path.GetFullPath(path); if (FindJar(source) != null) return source; var files = Path.Combine(source, "serverfiles"); return FindJar(files) != null ? files : source; }
     private static string? FindJar(string path) { var official = Path.Combine(path, "Server", "HytaleServer.jar"); if (File.Exists(official)) return official; var legacy = Path.Combine(path, "HytaleServer.jar"); return File.Exists(legacy) ? legacy : null; }
     private static int Number(ServerInstance instance, string key, int fallback) => int.TryParse(Get(instance, key, fallback.ToString(CultureInfo.InvariantCulture)), out var value) && value is >= 1 and <= 65535 ? value : fallback;
+    private static int Integer(ServerInstance instance, string key, int fallback, int minimum, int maximum) => int.TryParse(Get(instance, key, fallback.ToString(CultureInfo.InvariantCulture)), out var value) && value >= minimum && value <= maximum ? value : fallback;
+    private static bool Boolean(ServerInstance instance, string key, bool fallback) => bool.TryParse(Get(instance, key, fallback.ToString(CultureInfo.InvariantCulture)), out var value) ? value : fallback;
     private static string Get(ServerInstance instance, string key, string fallback) => instance.Settings.TryGetValue(key, out var value) && value is not null ? value.ToString()!.Trim() : fallback;
 }
