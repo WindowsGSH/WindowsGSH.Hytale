@@ -24,7 +24,13 @@ internal sealed class HytaleDownloaderClient
         var downloader = Path.Combine(toolDir, ExeName);
         await EnsureDownloaderAsync(downloader, toolDir, instance.Id, token);
         var versionFile = Path.Combine(instance.ServerFolder, "hytale-version.txt");
-        var availableVersion = await ReadVersionAsync(downloader, toolDir, instance.Id, token);
+        // -print-version requires authentication too. On first use it enters the device-login
+        // flow, so suppressing its output here would hide the OAuth URL and appear to hang.
+        // Let the logged download invocation below own first-time authentication instead.
+        var credentialsFile = Path.Combine(toolDir, ".hytale-downloader-credentials.json");
+        var availableVersion = File.Exists(credentialsFile)
+            ? await ReadVersionAsync(downloader, toolDir, instance.Id, token)
+            : null;
         var installedVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : null;
         if (!string.IsNullOrWhiteSpace(availableVersion) &&
             string.Equals(availableVersion, installedVersion, StringComparison.Ordinal) &&
