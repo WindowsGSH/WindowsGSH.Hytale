@@ -8,7 +8,8 @@ using WindowsGSH.Core.Servers;
 namespace WindowsGSH.Modules.Hytale;
 
 public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
-    IModuleExistingServerImportCapability, IModulePortCapability, IModuleUpdateCapability
+    IModuleExistingServerImportCapability, IModulePortCapability, IModuleUpdateCapability,
+    IModuleConsoleCommandCapability
 {
     private readonly JavaRuntimeLocator _javaRuntimeLocator;
     private ModuleManifest? _manifest;
@@ -88,6 +89,12 @@ public sealed class HytaleModule : IGameServerModule, IManifestBackedModule,
     public bool IsInstallValid(ServerInstance instance) => FindJar(instance.InstallPath) != null && File.Exists(Path.Combine(instance.InstallPath, "Assets.zip"));
     public string? GetConsoleLogPath(ServerInstance instance) => Path.Combine(instance.InstallPath, "logs");
     public Task<QueryResult> QueryAsync(ServerInstance instance, CancellationToken token) => Task.FromResult(new QueryResult(ModuleServerStatus.Unknown, Message: "WindowsGSH uses process status for Hytale."));
+    public Task<string> ExecuteConsoleCommandAsync(ServerInstance instance, string command, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ServerConsoleService.SendCommand(instance.Id, command);
+        return Task.FromResult("Console command sent.");
+    }
     public Task<string> ExecuteRconCommandAsync(ServerInstance instance, string command, CancellationToken token) => throw new NotSupportedException();
     public Task<IReadOnlyList<Process>> StartAddonProcessesAsync(ServerInstance instance, CancellationToken token) => Task.FromResult<IReadOnlyList<Process>>([]);
     public ServerAddonStatus GetAddonStatus(ServerInstance instance, string addonId) => new(addonId, false, false, "Unknown addon");

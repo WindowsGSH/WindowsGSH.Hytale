@@ -1,7 +1,7 @@
 {
   "id": "hytale",
   "name": "Hytale Dedicated Server",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "author": "Shenniko",
   "description": "WindowsGSH module for Hytale Dedicated Server.",
   "url": "https://github.com/WindowsGSH/WindowsGSH.Hytale",
