@@ -56,6 +56,15 @@ internal sealed class HytaleDownloaderClient
             CopyFiles(staging, instance.InstallPath, token);
             var version = availableVersion ?? await ReadVersionAsync(downloader, toolDir, instance.Id, progress, token);
             if (!string.IsNullOrWhiteSpace(version)) File.WriteAllText(versionFile, version);
+            Report("", instance.Id, progress);
+            Report("============================================================", instance.Id, progress);
+            Report("IMPORTANT: FIRST-START HYTALE AUTHENTICATION IS STILL REQUIRED", instance.Id, progress);
+            Report("1. Start this server and open its WindowsGSH console.", instance.Id, progress);
+            Report("2. Run: /auth login device", instance.Id, progress);
+            Report("3. Complete the URL and device-code authorization shown there.", instance.Id, progress);
+            Report("4. After authentication succeeds, run: /auth persistence Encrypted", instance.Id, progress);
+            Report("The downloader login does not authenticate the running server.", instance.Id, progress);
+            Report("============================================================", instance.Id, progress);
             return new ModuleUpdateResult(true, version == null ? "Hytale server files were installed through the official downloader." : $"Hytale server {version} was installed through the official downloader.", version, "game.zip");
         }
         finally { TryDeleteFile(archive); TryDeleteDirectory(staging); }

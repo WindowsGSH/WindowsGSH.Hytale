@@ -1,7 +1,7 @@
 {
   "id": "hytale",
   "name": "Hytale Dedicated Server",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Shenniko",
   "description": "WindowsGSH module for Hytale Dedicated Server.",
   "url": "https://github.com/WindowsGSH/WindowsGSH.Hytale",
@@ -88,6 +88,41 @@
         "Creative"
       ],
       "group": "Gameplay"
+    },
+    {
+      "key": "server.defaultWorld",
+      "label": "Default World",
+      "type": "Text",
+      "defaultValue": "default",
+      "required": true,
+      "description": "World selected when the server starts. Existing world data is not renamed.",
+      "group": "Gameplay"
+    },
+    {
+      "key": "mods.defaultEnabled",
+      "label": "Enable Default Mods",
+      "type": "Boolean",
+      "defaultValue": true,
+      "description": "Enable Hytale's default server mods.",
+      "group": "Mods"
+    },
+    {
+      "key": "backup.enabled",
+      "label": "Automatic Backups",
+      "type": "Boolean",
+      "defaultValue": true,
+      "description": "Enable Hytale's built-in periodic backups.",
+      "group": "Backups"
+    },
+    {
+      "key": "backup.frequencyMinutes",
+      "label": "Backup Frequency (Minutes)",
+      "type": "Number",
+      "defaultValue": 30,
+      "minimum": 1,
+      "maximum": 10080,
+      "description": "Minutes between Hytale automatic backups when enabled.",
+      "group": "Backups"
     }
   ],
   "ports": [
